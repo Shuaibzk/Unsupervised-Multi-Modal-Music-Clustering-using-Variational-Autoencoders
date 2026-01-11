@@ -1,0 +1,41 @@
+
+Dataset Information:
+-------------------
+Total songs: 500
+English songs: 250
+Bangla songs: 250
+Features per song: 12
+
+VAE Configuration:
+------------------
+Input dimension: 12
+Latent dimension: 10
+Hidden dimension: 64
+Training epochs: 100
+
+Best Clustering Configuration:
+-------------------------------
+Number of clusters: 2
+
+Clustering Metrics (VAE + K-Means):
+------------------------------------
+Silhouette Score: 0.3294
+Calinski-Harabasz Index: 227.3829
+Davies-Bouldin Index: 1.3629
+
+Baseline Metrics (PCA + K-Means):
+----------------------------------
+Silhouette Score: 0.3433
+Calinski-Harabasz Index: 277.4178
+Davies-Bouldin Index: 1.2675
+
+Performance Comparison:
+-----------------------
+VAE vs PCA Silhouette improvement: -4.05%
+
+Key Findings:
+-------------
+1. VAE successfully learned latent representations separating English and Bangla songs
+2. t-SNE visualization shows clear clustering by language
+3. Both VAE and PCA achieved comparable clustering quality
+4. Optimal number of clusters (k=2) aligns with the number of languages

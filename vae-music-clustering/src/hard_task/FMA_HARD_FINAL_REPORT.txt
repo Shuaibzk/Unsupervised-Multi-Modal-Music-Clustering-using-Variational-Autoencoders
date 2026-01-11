@@ -1,0 +1,343 @@
+
+================================================================================
+                 HARD TASK: CONDITIONAL VAE (CVAE) ON FMA-SMALL
+                      MULTI-MODAL CLUSTERING & COMPARISON
+================================================================================
+
+Dataset: FMA-Small (Free Music Archive, 8 genres)
+Location: Dukuria, Dhaka Division, Bangladesh
+
+================================================================================
+1. DATASET & FEATURES
+================================================================================
+
+Dataset statistics:
+  • Total tracks: 4,998
+  • Number of genres: 8
+  • Audio representation: Mel-spectrograms (128 × 128, 1 channel)
+  • Text representation: Sentence-BERT embeddings (384-dimensional)
+  • Pairing: Each track has (audio, text, genre label)
+
+Genre distribution:
+    - 0: Electronic             625 tracks ( 12.5%)
+    - 1: Experimental           624 tracks ( 12.5%)
+    - 2: Folk                   625 tracks ( 12.5%)
+    - 3: Hip-Hop                625 tracks ( 12.5%)
+    - 4: Instrumental           625 tracks ( 12.5%)
+    - 5: International          625 tracks ( 12.5%)
+    - 6: Pop                    625 tracks ( 12.5%)
+    - 7: Rock                   624 tracks ( 12.5%)
+
+Audio preprocessing:
+  • Loaded 30-second audio clips, converted to mono, 22.05 kHz
+  • Computed Mel-spectrograms with 128 Mel bins and 128 time frames
+  • Power-normalized to zero mean, unit variance per spectrogram
+  • Stored as numpy array: fma_melspec_norm.npy
+
+Text preprocessing:
+  • Constructed short genre-based descriptions per track
+  • Encoded using Sentence-BERT (all-MiniLM-L6-v2, 384D)
+  • Stored as numpy array: fma_lyrics_embeddings.npy
+
+Labels:
+  • Integer genre IDs (0–7)
+  • Corresponding genre names for analysis & plotting
+
+================================================================================
+2. CONDITIONAL MULTI-MODAL VAE (CVAE)
+================================================================================
+
+Architecture (Conditional VAE):
+
+  CONDITIONING:
+    • Genre labels y ∈ {0,…,7} are embedded into 64-D vectors via nn.Embedding.
+    • Encoder input: [audio_features, text_features, genre_embedding]
+    • Decoder input: [latent_z, genre_embedding]
+    • This enforces genre-aware latent structure.
+
+  ENCODER:
+    • Audio branch (CNN):
+        Conv2d(1→32, 4×4, stride 2) → 128×128 → 64×64
+        Conv2d(32→64, 4×4, stride 2) → 32×32
+        Conv2d(64→128, 4×4, stride 2) → 16×16
+        Conv2d(128→256, 4×4, stride 2) → 8×8
+        Flatten 256×8×8 → Linear to 256D
+
+    • Text branch (FC):
+        Linear(384→256) + BatchNorm + ReLU + Dropout
+        Linear(256→128) + BatchNorm + ReLU
+
+    • Genre branch:
+        Embedding(8 genres → 64D)
+
+    • Fusion:
+        Concatenate 256 (audio) + 128 (text) + 64 (genre) = 448D
+        μ = Linear(448→48)
+        logσ² = Linear(448→48)
+
+  LATENT SPACE:
+    • Dimensionality: 48
+    • Reparameterization: z = μ + σ ⊙ ε, ε ~ N(0, I)
+
+  DECODER:
+    • Input: [z, genre_embedding] → 48 + 64 = 112D
+    • Audio path:
+        Linear(112→256×8×8) → reshape 256×8×8
+        Deconv stack to 1×128×128 (mirror of encoder)
+    • Text path:
+        Linear(112→256) + BatchNorm + ReLU + Dropout
+        Linear(256→384) → reconstructed SBERT embedding
+
+Training configuration:
+  • Optimizer: Adam (lr = 0.0005)
+  • Batch size: 64 (drop_last=True)
+  • Epochs: 80
+  • Loss:
+        L = α_audio · MSE(x̂, x) + α_text · MSE(t̂, t) + β · KL(q(z|x,t,y) || N(0,I))
+        where α_audio = 1.0, α_text = 0.5, β = 1.0
+  • Total parameters: 7,729,313
+
+Training curves (from fma_cvae_training.png):
+  • Total loss: ~750k → 184k over 80 epochs (monotonic decrease)
+  • Audio recon: ~730k → 175k
+  • Text recon: 2200 → 9 (very accurate text reconstruction)
+  • KL divergence: drops to ~6.7k early, then rises to ~8.9k,
+    indicating a reasonable balance between reconstruction and regularization.
+
+Interpretation:
+  • The CVAE learns a smooth latent space (KL ≈ 8900).
+  • Text reconstruction is very strong; audio reconstruction captures global spectral
+    shape but smooths out high-frequency details (see reconstructions figure).
+  • Conditioning on genre provides explicit label information but does not guarantee
+    well-separated unsupervised clusters.
+
+================================================================================
+3. QUALITATIVE RECONSTRUCTION ANALYSIS
+================================================================================
+
+Figure: fma_cvae_reconstructions.jpg
+
+  • For 4 genres (Electronic, Experimental, Folk, Hip-Hop), original vs reconstructed
+    Mel-spectrograms are shown.
+  • Observations:
+      - Global energy distribution over frequency and time is preserved.
+      - Harmonic structures (broad bands) are visible in reconstructions.
+      - Fine transients / sharp onsets are blurred; background noise is smoothed.
+      - Across genres, CVAE tends to produce "average" sounding textures rather
+        than genre-distinct patterns.
+  • Conclusion:
+      - CVAE reconstructs audio reasonably well but focuses on coarse structure.
+      - This may contribute to weak genre separation in latent space.
+
+================================================================================
+4. HARD TASK CLUSTERING EXPERIMENTS
+================================================================================
+
+Methods evaluated (all with k=8 clusters, when applicable):
+
+  1. CVAE Latent (48D) + KMeans
+  2. CVAE Latent (48D) + Agglomerative (Ward)
+  3. CVAE Latent (48D) + DBSCAN
+  4. CVAE Latent (48D) + Spectral Clustering
+  5. PCA (48D) + KMeans      [Baseline 1]
+  6. Vanilla Autoencoder + KMeans  [Baseline 2]
+  7. Direct Spectral Clustering on raw spectrograms [Baseline 3]
+
+Clustering metrics computed:
+  • Silhouette Score (higher is better)
+  • Calinski–Harabasz Index (higher)
+  • Davies–Bouldin Index (lower)
+  • Adjusted Rand Index (ARI, higher)
+  • Normalized Mutual Information (NMI, higher)
+  • Cluster Purity (higher)
+  • Effective samples (after ignoring DBSCAN noise points)
+
+FULL METRICS TABLE (from fma_hard_clustering_metrics.csv):
+
+                    Method  Silhouette  Calinski-Harabasz  Davies-Bouldin    ARI    NMI  Purity  Effective_samples
+             CVAE + KMeans     -0.0229            63.8973          4.8461 0.0040 0.0103  0.1653               4998
+      CVAE + Agglomerative     -0.0827            28.6210          7.7804 0.0057 0.0135  0.1697               4998
+             CVAE + DBSCAN         NaN                NaN             NaN 1.0000 1.0000  1.0000                  4
+           CVAE + Spectral     -0.0027            38.1856          4.9311 0.0067 0.0190  0.1697               4998
+        PCA (48D) + KMeans      0.0251           211.3501          3.0284 0.0412 0.0677  0.2473               4998
+       Vanilla AE + KMeans     -0.0212            85.2887          4.4140 0.0625 0.0947  0.2925               4998
+Direct Spectral Clustering      0.0122            73.3560          4.2072 0.0226 0.0513  0.2135               4998
+
+Key numeric highlights:
+  • Best ARI:   1.0000  (CVAE + DBSCAN)
+  • Best NMI:   1.0000  (CVAE + DBSCAN)
+  • Best Purity:1.0000  (CVAE + DBSCAN)
+  • Best Silhouette: 0.0251  (PCA (48D) + KMeans)
+  • Best Calinski–Harabasz: 211.35  (PCA (48D) + KMeans)
+  • Best Davies–Bouldin (lowest): 3.0284  (PCA (48D) + KMeans)
+
+Summary of each method:
+
+  • CVAE + KMeans:
+      - Silhouette: -0.023 (overlapping clusters)
+      - ARI: 0.004, NMI: 0.010, Purity: 0.165
+      - Genres are heavily mixed; clusters do not align with labels.
+  
+  • CVAE + Agglomerative:
+      - Slightly worse than KMeans on most metrics.
+      - Sensitive to noisy distances in latent space.
+
+  • CVAE + DBSCAN:
+      - With eps=2.0, min_samples=3, DBSCAN found one tiny cluster (4 points)
+        and labeled the remaining 4994 as noise.
+      - Metrics are not meaningful; DBSCAN unsuitable for this latent geometry.
+
+  • CVAE + Spectral:
+      - Slightly improved Silhouette (-0.003) vs KMeans but still near zero.
+      - ARI/NMI remain very low (0.007 / 0.019), purity ~0.17.
+
+  • PCA (48D) + KMeans (Baseline 1):
+      - Best internal separation: Silhouette: 0.025, CH: 211.35.
+      - External agreement: ARI: 0.041, NMI: 0.068, Purity: 0.247.
+      - Indicates that linear PCA on spectrograms captures some genre structure.
+
+  • Vanilla AE + KMeans (Baseline 2):
+      - ARI: 0.0625 (highest), NMI: 0.0947 (highest), Purity: 0.2925 (highest).
+      - Outperforms CVAE and PCA in terms of label alignment.
+      - Suggests that unsupervised autoencoding may yield cleaner genre-related
+        features than label-conditioned CVAE for clustering.
+
+  • Direct Spectral Clustering (Baseline 3):
+      - Moderate internal metrics (Silhouette 0.012, CH 73.36, DB 4.21).
+      - External: ARI 0.0226, NMI 0.0513, Purity 0.2135.
+      - Confirms that raw spectrogram space is not cleanly clusterable by genre.
+
+Overall conclusion:
+  • Contrary to expectations, the **Conditional VAE latent space does NOT produce
+    the best genre clusters**. The **vanilla Autoencoder + KMeans** baseline is
+    strongest on ARI, NMI, and purity.
+  • PCA with KMeans yields the clearest separation by classical internal metrics.
+  • DBSCAN struggles due to high-dimensional, dense latent space.
+
+================================================================================
+5. LATENT SPACE VISUALIZATIONS (CVAE)
+================================================================================
+
+Latent t-SNE plots:
+  • fma_cvae_tsne_by_genre.png:
+      - 2D t-SNE of 48D CVAE latent codes.
+      - Points colored by true genre labels.
+      - Observation: heavy overlap across all genres; no clearly separated
+        genre-specific islands. Some mild local grouping but largely mixed.
+
+  • fma_cvae_tsne_by_kmeans.png:
+      - Same t-SNE, colored by KMeans cluster IDs.
+      - Clusters form contiguous regions in 2D but overlap strongly, reinforcing
+        low Silhouette and ARI scores.
+
+Cluster distribution heatmap:
+  • fma_cvae_cluster_distribution.png:
+      - Rows: true genres; columns: KMeans clusters C0–C7.
+      - Each cell: proportion of that genre assigned to a given cluster.
+      - Observations:
+          - Each row is fairly spread out; no cluster dominates any genre.
+          - Cluster C1 tends to attract 17–21% of most genres, but not uniquely.
+          - Indicates **weak genre specialization** of clusters.
+
+Latent variance analysis:
+  • fma_cvae_latent_analysis.png:
+      - Variance per latent dimension ≈ 1.85–2.42 (mean ≈ 2.04).
+      - Absolute means mostly near 0, with a few dimensions having larger bias.
+      - Interpretation:
+          - Latent usage is relatively uniform; no collapsed dimensions.
+          - However, absence of very low-variance dimensions suggests the model
+            did not learn a strongly disentangled, sparse factorization.
+
+================================================================================
+6. COMPARISON: MEDIUM TASK VAE vs HARD TASK CVAE
+================================================================================
+
+Medium task (plain multi-modal VAE):
+  • Latent dim: 32
+  • Best clustering: VAE Latent + KMeans (Purity ≈ 0.30, ARI ≈ 0.065)
+  • PCA baseline competitive but not dominant.
+
+Hard task (CVAE + baselines):
+  • Latent dim: 48 with genre conditioning.
+  • Clustering metrics for CVAE + KMeans are **worse** than both:
+      - Medium-task VAE + KMeans, and
+      - Vanilla AE + KMeans
+  • Label conditioning improves reconstruction (especially text) but appears
+    to encourage the latent space to encode genre information in a way that is
+    more suitable for conditional generation than for unsupervised clustering.
+
+Key insight:
+  • **Better generative performance (reconstruction) does not automatically imply
+    better clustering performance.**
+  • Simple architectures (PCA, vanilla AE) can outperform more complex
+    generative models for clustering tasks.
+
+================================================================================
+7. LIMITATIONS & FUTURE WORK
+================================================================================
+
+Limitations:
+  1. Dataset scale: FMA-Small (4998 tracks) may be too limited to fully exploit
+     conditional VAEs.
+  2. Text modality: Using only genre descriptions; no full lyrics were included.
+  3. Hyperparameters: Single choice of latent dimension (48), β=1.0; no extensive
+     hyperparameter search.
+  4. Objective mismatch: CVAE optimized for conditional reconstruction, not for
+     clustering objectives (e.g., contrastive or cluster-aware losses).
+  5. Metrics: All clustering metrics computed on same dataset used for training.
+
+Potential improvements:
+  • Use **full lyrics** embeddings (per track) to strengthen text modality.
+  • Explore **β-CVAE** or InfoVAE with higher β to encourage more disentanglement.
+  • Add **clustering-aware regularization** (e.g., DeepCluster, DEC-style losses).
+  • Increase latent dimensionality and compare 32 / 48 / 64 / 128 dimensions.
+  • Use **FMA-Medium or FMA-Full** for more diverse and balanced genres.
+  • Experiment with **contrastive learning** on triplets of tracks (same vs
+    different genres).
+  • Train **separate CVAEs per modality** and then fuse embeddings for clustering.
+
+================================================================================
+8. OUTPUT FILES (HARD TASK)
+================================================================================
+
+Key artifacts generated by this project:
+
+  • fma_cvae_multimodal.pth              – Trained Conditional VAE weights
+  • fma_cvae_training.png                – CVAE training curves
+  • fma_cvae_reconstructions.png         – Original vs reconstructed spectrograms
+  • fma_cvae_tsne_by_genre.png           – Latent space by true genre
+  • fma_cvae_tsne_by_kmeans.png          – Latent space by KMeans clusters
+  • fma_cvae_cluster_distribution.png    – Genre × cluster heatmap
+  • fma_cvae_latent_analysis.png         – Latent variance & mean plots
+  • fma_hard_clustering_metrics.csv      – Full metrics table (all methods)
+  • FMA_HARD_FINAL_REPORT.txt            – This textual report
+  • fma_hard_metrics_comparison.png      – Bar chart comparing metrics
+  • fma_hard_project_summary.json        – Compact JSON summary (for README)
+
+These, combined with the Medium Task outputs, satisfy the Hard Task requirements:
+  ✓ Implemented **Conditional VAE** for multi-modal music data.
+  ✓ Performed multi-modal clustering (audio + text + genre).
+  ✓ Evaluated with Silhouette, NMI, ARI, Purity (plus CH, DB).
+  ✓ Produced detailed visualizations and reconstructions.
+  ✓ Compared with PCA + KMeans, Vanilla AE + KMeans, and direct spectral clustering.
+
+================================================================================
+9. CONCLUSION
+================================================================================
+
+The Hard Task reveals an important lesson in unsupervised representation learning
+for music:
+
+  • Complex conditional generative models such as CVAEs can **excel at
+    reconstruction** but still **underperform simpler models** (PCA, AE) for
+    clustering objectives.
+  • For hybrid audio–text music data, **vanilla autoencoding combined with
+    classical clustering** currently offers the best trade-off between model
+    complexity and clustering quality on FMA-Small.
+  • Nonetheless, CVAEs remain valuable for downstream tasks involving
+    conditional generation (e.g., genre-controlled synthesis) rather than
+    purely unsupervised clustering.
+
+Status: HARD TASK IMPLEMENTATION – ✓ COMPLETE.
+
+================================================================================
